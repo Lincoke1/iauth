@@ -15,14 +15,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Apply PR 56 and app-identity header fixes, bump version
+      - name: Apply PR 56 and GSA header fixes, bump version
         run: |
           curl -fsSL https://github.com/tiann/iauth/pull/56.diff -o /tmp/pr56.diff
           git apply --verbose /tmp/pr56.diff
           python3 - <<'PY'
           from pathlib import Path
           p = Path('DEBIAN/control')
-          s = p.read_text().replace('Version: 0.8.2', 'Version: 0.8.5', 1)
+          s = p.read_text().replace('Version: 0.8.2', 'Version: 0.8.6', 1)
           p.write_text(s)
           p = Path('src/auth_compat.mm')
           s = p.read_text()
@@ -34,6 +34,14 @@ jobs:
           new2 = old2 + '  if (url_is_gsa_host(urlStr)) {\n    [mreq setValue:@"text/x-xml-plist" forHTTPHeaderField:@"Accept"];\n    [mreq setValue:@"Xcode" forHTTPHeaderField:@"X-Apple-Client-App-Name"];\n    [mreq setValue:@"com.apple.dt.Xcode" forHTTPHeaderField:@"X-Apple-I-Client-Bundle-Id"];\n    [mreq setValue:@"com.apple.gs.xcode.auth" forHTTPHeaderField:@"X-Apple-App-Info"];\n    [mreq setValue:@"27.0 (27A5218g)" forHTTPHeaderField:@"X-Xcode-Version"];\n  }\n'
           assert s.count(old2) == 1, s.count(old2)
           s = s.replace(old2, new2, 1)
+          marker = '// PART 1: AuthKit / BAA / AIASSession / AppleAccount hooks'
+          assert s.count(marker) == 1, s.count(marker)
+          helper = '\nstatic NSURLRequest* align_gsa_session_request(NSURLRequest* req) {\n  if (!req || ![req isKindOfClass:[NSURLRequest class]]) return req;\n  NSString* us = req.URL.absoluteString;\n  if (!url_is_gsa_host(us)) return req;\n  NSMutableURLRequest* m = [req isKindOfClass:[NSMutableURLRequest class]] ? (NSMutableURLRequest*)req : [req mutableCopy];\n  if (!m) return req;\n  NSDictionary* hdrs = fetch_anisette_json(false);\n  apply_gsa_identity_to_mreq(m, hdrs, "session");\n  [m setValue:@"text/x-xml-plist" forHTTPHeaderField:@"Accept"];\n  [m setValue:@"Xcode" forHTTPHeaderField:@"X-Apple-Client-App-Name"];\n  [m setValue:@"com.apple.dt.Xcode" forHTTPHeaderField:@"X-Apple-I-Client-Bundle-Id"];\n  [m setValue:@"com.apple.gs.xcode.auth" forHTTPHeaderField:@"X-Apple-App-Info"];\n  [m setValue:@"27.0 (27A5218g)" forHTTPHeaderField:@"X-Xcode-Version"];\n  logf("GSA session request aligned path=%s", m.URL.path.UTF8String ?: "/");\n  return [m copy];\n}\nstatic id (*orig_nsurlsession_data_task_req)(id, SEL, id) = nullptr;\nstatic id hook_nsurlsession_data_task_req(id self, SEL _cmd, id req) {\n  NSURLRequest* aligned = align_gsa_session_request((NSURLRequest*)req);\n  return orig_nsurlsession_data_task_req ? orig_nsurlsession_data_task_req(self, _cmd, aligned) : nil;\n}\nstatic id (*orig_nsurlsession_data_task_req_ch)(id, SEL, id, id) = nullptr;\nstatic id hook_nsurlsession_data_task_req_ch(id self, SEL _cmd, id req, id completionHandler) {\n  NSURLRequest* aligned = align_gsa_session_request((NSURLRequest*)req);\n  return orig_nsurlsession_data_task_req_ch ? orig_nsurlsession_data_task_req_ch(self, _cmd, aligned, completionHandler) : nil;\n}\n'
+          s = s.replace(marker, helper + marker, 1)
+          anchor = '      added += hook_method("AKAppleIDPushHelperService", "_shouldProcessPushMessage:withAccount:", false, (IMP)hook_ak_should_process_push, (IMP*)&orig_ak_should_process_push);\n'
+          reg = '      added += hook_method("NSURLSession", "dataTaskWithRequest:", false, (IMP)hook_nsurlsession_data_task_req, (IMP*)&orig_nsurlsession_data_task_req);\n      added += hook_method("NSURLSession", "dataTaskWithRequest:completionHandler:", false, (IMP)hook_nsurlsession_data_task_req_ch, (IMP*)&orig_nsurlsession_data_task_req_ch);\n'
+          assert s.count(anchor) == 1, s.count(anchor)
+          s = s.replace(anchor, anchor + reg, 1)
           p.write_text(s)
           PY
 
@@ -58,12 +66,12 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: dev.idroid.ext.appleauth-0.8.5-appid-all
+          name: dev.idroid.ext.appleauth-0.8.6-session-hdr
           path: out/*.deb
 
       - name: Create test release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v0.8.5-appid-all"
-          gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" out/*.deb --clobber || gh release create "$TAG" out/*.deb --target "${{ github.sha }}" --title "v0.8.5 PR56 + app identity headers on all GSA requests" --notes "Fork test build: PR #56 + Xcode app identity headers on AIASSession and all GSA requests including SRP"
+          TAG="v0.8.6-session-hdr"
+          gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" out/*.deb --clobber || gh release create "$TAG" out/*.deb --target "${{ github.sha }}" --title "v0.8.6 PR56 + GSA NSURLSession app identity headers" --notes "Fork test build: PR #56 + Xcode app identity headers on AIASSession, aligned GSA requests, and NSURLSession-layer GSA requests"
