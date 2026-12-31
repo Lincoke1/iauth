@@ -10,31 +10,26 @@ permissions:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: xcode-27
-            suffix: xcode27
-          - runner: macos-26
-            suffix: macos26
-          - runner: macos-26-intel
-            suffix: macos26intel
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-26-intel
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Apply PR 56 and bump version
+      - name: Apply PR 56, app-identity header fix, and bump version
         run: |
           curl -fsSL https://github.com/tiann/iauth/pull/56.diff -o /tmp/pr56.diff
           git apply --verbose /tmp/pr56.diff
           python3 - <<'PY'
           from pathlib import Path
           p = Path('DEBIAN/control')
-          s = p.read_text()
-          s = s.replace('Version: 0.8.2', 'Version: 0.8.3', 1)
+          s = p.read_text().replace('Version: 0.8.2', 'Version: 0.8.4', 1)
           p.write_text(s)
+          p = Path('src/auth_compat.mm')
+          s = p.read_text()
+          old = '        dict_set_ci(mHdrs, @"X-MMe-Client-Info", gsaCi);\n        dict_set_ci(mHdrs, @"X-Mme-Device-Id", gsaDevId);\n'
+          new = old + '        dict_set_ci(mHdrs, @"Accept", @"text/x-xml-plist");\n        dict_set_ci(mHdrs, @"X-Apple-Client-App-Name", @"Xcode");\n        dict_set_ci(mHdrs, @"X-Apple-I-Client-Bundle-Id", @"com.apple.dt.Xcode");\n        dict_set_ci(mHdrs, @"X-Apple-App-Info", @"com.apple.gs.xcode.auth");\n        dict_set_ci(mHdrs, @"X-Xcode-Version", @"27.0 (27A5218g)");\n'
+          assert s.count(old) == 1, s.count(old)
+          p.write_text(s.replace(old, new, 1))
           PY
 
       - name: Select newest Xcode
@@ -58,12 +53,12 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: dev.idroid.ext.appleauth-pr56-${{ matrix.suffix }}
+          name: dev.idroid.ext.appleauth-0.8.4-appid
           path: out/*.deb
 
       - name: Create test release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v0.8.3-pr56-${{ matrix.suffix }}"
-          gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" out/*.deb --clobber || gh release create "$TAG" out/*.deb --target "${{ github.sha }}" --title "v0.8.3 PR56 test build (${{ matrix.runner }})" --notes "Fork test build: PR #56 Xcode GSA provisioning headers applied on top of v0.8.2"
+          TAG="v0.8.4-pr56-appid"
+          gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" out/*.deb --clobber || gh release create "$TAG" out/*.deb --target "${{ github.sha }}" --title "v0.8.4 PR56 + GSA sign-in app identity headers" --notes "Fork test build: PR #56 plus Xcode app identity headers on GSA sign-in (AIASSession) requests"
