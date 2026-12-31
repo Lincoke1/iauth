@@ -15,21 +15,26 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Apply PR 56, app-identity header fix, and bump version
+      - name: Apply PR 56 and app-identity header fixes, bump version
         run: |
           curl -fsSL https://github.com/tiann/iauth/pull/56.diff -o /tmp/pr56.diff
           git apply --verbose /tmp/pr56.diff
           python3 - <<'PY'
           from pathlib import Path
           p = Path('DEBIAN/control')
-          s = p.read_text().replace('Version: 0.8.2', 'Version: 0.8.4', 1)
+          s = p.read_text().replace('Version: 0.8.2', 'Version: 0.8.5', 1)
           p.write_text(s)
           p = Path('src/auth_compat.mm')
           s = p.read_text()
           old = '        dict_set_ci(mHdrs, @"X-MMe-Client-Info", gsaCi);\n        dict_set_ci(mHdrs, @"X-Mme-Device-Id", gsaDevId);\n'
           new = old + '        dict_set_ci(mHdrs, @"Accept", @"text/x-xml-plist");\n        dict_set_ci(mHdrs, @"X-Apple-Client-App-Name", @"Xcode");\n        dict_set_ci(mHdrs, @"X-Apple-I-Client-Bundle-Id", @"com.apple.dt.Xcode");\n        dict_set_ci(mHdrs, @"X-Apple-App-Info", @"com.apple.gs.xcode.auth");\n        dict_set_ci(mHdrs, @"X-Xcode-Version", @"27.0 (27A5218g)");\n'
           assert s.count(old) == 1, s.count(old)
-          p.write_text(s.replace(old, new, 1))
+          s = s.replace(old, new, 1)
+          old2 = '  if ([srl isKindOfClass:[NSString class]] && srl.length > 0) {\n    [mreq setValue:srl forHTTPHeaderField:@"X-Apple-I-SRL-NO"];\n  }\n'
+          new2 = old2 + '  if (url_is_gsa_host(urlStr)) {\n    [mreq setValue:@"text/x-xml-plist" forHTTPHeaderField:@"Accept"];\n    [mreq setValue:@"Xcode" forHTTPHeaderField:@"X-Apple-Client-App-Name"];\n    [mreq setValue:@"com.apple.dt.Xcode" forHTTPHeaderField:@"X-Apple-I-Client-Bundle-Id"];\n    [mreq setValue:@"com.apple.gs.xcode.auth" forHTTPHeaderField:@"X-Apple-App-Info"];\n    [mreq setValue:@"27.0 (27A5218g)" forHTTPHeaderField:@"X-Xcode-Version"];\n  }\n'
+          assert s.count(old2) == 1, s.count(old2)
+          s = s.replace(old2, new2, 1)
+          p.write_text(s)
           PY
 
       - name: Select newest Xcode
@@ -53,12 +58,12 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: dev.idroid.ext.appleauth-0.8.4-appid
+          name: dev.idroid.ext.appleauth-0.8.5-appid-all
           path: out/*.deb
 
       - name: Create test release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v0.8.4-pr56-appid"
-          gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" out/*.deb --clobber || gh release create "$TAG" out/*.deb --target "${{ github.sha }}" --title "v0.8.4 PR56 + GSA sign-in app identity headers" --notes "Fork test build: PR #56 plus Xcode app identity headers on GSA sign-in (AIASSession) requests"
+          TAG="v0.8.5-appid-all"
+          gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" out/*.deb --clobber || gh release create "$TAG" out/*.deb --target "${{ github.sha }}" --title "v0.8.5 PR56 + app identity headers on all GSA requests" --notes "Fork test build: PR #56 + Xcode app identity headers on AIASSession and all GSA requests including SRP"
