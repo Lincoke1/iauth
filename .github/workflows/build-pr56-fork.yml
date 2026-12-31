@@ -22,21 +22,13 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           p = Path('DEBIAN/control')
-          s = p.read_text().replace('Version: 0.8.2', 'Version: 0.8.7', 1)
+          s = p.read_text().replace('Version: 0.8.2', 'Version: 0.8.8', 1)
           p.write_text(s)
           p = Path('src/auth_compat.mm')
           s = p.read_text()
-          old = '        dict_set_ci(mHdrs, @"X-MMe-Client-Info", gsaCi);\n        dict_set_ci(mHdrs, @"X-Mme-Device-Id", gsaDevId);\n'
-          new = old + '        dict_set_ci(mHdrs, @"Accept", @"text/x-xml-plist");\n        dict_set_ci(mHdrs, @"X-Apple-Client-App-Name", @"SideStore");\n        dict_set_ci(mHdrs, @"X-Apple-I-Client-Bundle-Id", @"com.SideStore.SideStore");\n        dict_set_ci(mHdrs, @"X-Apple-App-Info", @"com.apple.gs.xcode.auth");\n        dict_set_ci(mHdrs, @"X-Xcode-Version", @"27.0 (27A5218g)");\n'
-          assert s.count(old) == 1, s.count(old)
-          s = s.replace(old, new, 1)
-          old2 = '  if ([srl isKindOfClass:[NSString class]] && srl.length > 0) {\n    [mreq setValue:srl forHTTPHeaderField:@"X-Apple-I-SRL-NO"];\n  }\n'
-          new2 = old2 + '  if (url_is_gsa_host(urlStr)) {\n    [mreq setValue:@"*/*" forHTTPHeaderField:@"Accept"];\n    [mreq setValue:@"SideStore" forHTTPHeaderField:@"X-Apple-Client-App-Name"];\n    [mreq setValue:@"com.SideStore.SideStore" forHTTPHeaderField:@"X-Apple-I-Client-Bundle-Id"];\n    [mreq setValue:@"com.apple.gs.xcode.auth" forHTTPHeaderField:@"X-Apple-App-Info"];\n    [mreq setValue:@"27.0 (27A5218g)" forHTTPHeaderField:@"X-Xcode-Version"];\n  }\n'
-          assert s.count(old2) == 1, s.count(old2)
-          s = s.replace(old2, new2, 1)
           marker = '// PART 1: AuthKit / BAA / AIASSession / AppleAccount hooks'
           assert s.count(marker) == 1, s.count(marker)
-          helper = '\nstatic NSURLRequest* align_gsa_session_request(NSURLRequest* req) {\n  if (!req || ![req isKindOfClass:[NSURLRequest class]]) return req;\n  NSString* us = req.URL.absoluteString;\n  if (!url_is_gsa_host(us)) return req;\n  NSMutableURLRequest* m = [req isKindOfClass:[NSMutableURLRequest class]] ? (NSMutableURLRequest*)req : [req mutableCopy];\n  if (!m) return req;\n  NSDictionary* hdrs = fetch_anisette_json(false);\n  apply_gsa_identity_to_mreq(m, hdrs, "session");\n  [m setValue:@"*/*" forHTTPHeaderField:@"Accept"];\n  [m setValue:@"SideStore" forHTTPHeaderField:@"X-Apple-Client-App-Name"];\n  [m setValue:@"com.SideStore.SideStore" forHTTPHeaderField:@"X-Apple-I-Client-Bundle-Id"];\n  [m setValue:@"com.apple.gs.xcode.auth" forHTTPHeaderField:@"X-Apple-App-Info"];\n  [m setValue:@"27.0 (27A5218g)" forHTTPHeaderField:@"X-Xcode-Version"];\n  logf("GSA session request aligned path=%s app=%s bid=%s md=%s", m.URL.path.UTF8String ?: "/", [[m valueForHTTPHeaderField:@"X-Apple-Client-App-Name"] UTF8String] ?: "?", [[m valueForHTTPHeaderField:@"X-Apple-I-Client-Bundle-Id"] UTF8String] ?: "?", [m valueForHTTPHeaderField:@"X-Apple-I-MD"] ? "yes" : "no");\n  return [m copy];\n}\nstatic id (*orig_nsurlsession_data_task_req)(id, SEL, id) = nullptr;\nstatic id hook_nsurlsession_data_task_req(id self, SEL _cmd, id req) {\n  NSURLRequest* aligned = align_gsa_session_request((NSURLRequest*)req);\n  return orig_nsurlsession_data_task_req ? orig_nsurlsession_data_task_req(self, _cmd, aligned) : nil;\n}\nstatic id (*orig_nsurlsession_data_task_req_ch)(id, SEL, id, id) = nullptr;\nstatic id hook_nsurlsession_data_task_req_ch(id self, SEL _cmd, id req, id completionHandler) {\n  NSURLRequest* aligned = align_gsa_session_request((NSURLRequest*)req);\n  return orig_nsurlsession_data_task_req_ch ? orig_nsurlsession_data_task_req_ch(self, _cmd, aligned, completionHandler) : nil;\n}\n'
+          helper = '\nstatic NSURLRequest* align_gsa_session_request(NSURLRequest* req) {\n  if (!req || ![req isKindOfClass:[NSURLRequest class]]) return req;\n  NSString* us = req.URL.absoluteString;\n  if (!url_is_gsa_host(us)) return req;\n  NSMutableURLRequest* m = [req isKindOfClass:[NSMutableURLRequest class]] ? (NSMutableURLRequest*)req : [req mutableCopy];\n  if (!m) return req;\n  NSDictionary* hdrs = fetch_anisette_json(false);\n  apply_gsa_identity_to_mreq(m, hdrs, "session");\n  [m setValue:@"text/x-xml-plist" forHTTPHeaderField:@"Content-Type"];\n  [m setValue:@"*/*" forHTTPHeaderField:@"Accept"];\n  [m setValue:@"AuthKit/1 (Macintosh; OS X 26.6) (com.apple.dt.Xcode/26.0)" forHTTPHeaderField:@"User-Agent"];\n  [m setValue:@"close" forHTTPHeaderField:@"Connection"];\n  [m setValue:@"SideStore" forHTTPHeaderField:@"X-Apple-Client-App-Name"];\n  [m setValue:@"com.SideStore.SideStore" forHTTPHeaderField:@"X-Apple-I-Client-Bundle-Id"];\n  [m setValue:nil forHTTPHeaderField:@"X-Apple-App-Info"];\n  [m setValue:nil forHTTPHeaderField:@"X-Xcode-Version"];\n  NSDictionary* h = m.allHTTPHeaderFields;\n  logf("GSA session request aligned path=%s app=%s bid=%s ua=%s ci=%s ct=%s", m.URL.path.UTF8String ?: "/", [[h objectForKey:@"X-Apple-Client-App-Name"] UTF8String] ?: "?", [[h objectForKey:@"X-Apple-I-Client-Bundle-Id"] UTF8String] ?: "?", [[h objectForKey:@"User-Agent"] UTF8String] ?: "?", [[h objectForKey:@"X-MMe-Client-Info"] UTF8String] ?: "?", [[h objectForKey:@"Content-Type"] UTF8String] ?: "?");\n  return [m copy];\n}\nstatic id (*orig_nsurlsession_data_task_req)(id, SEL, id) = nullptr;\nstatic id hook_nsurlsession_data_task_req(id self, SEL _cmd, id req) {\n  NSURLRequest* aligned = align_gsa_session_request((NSURLRequest*)req);\n  return orig_nsurlsession_data_task_req ? orig_nsurlsession_data_task_req(self, _cmd, aligned) : nil;\n}\nstatic id (*orig_nsurlsession_data_task_req_ch)(id, SEL, id, id) = nullptr;\nstatic id hook_nsurlsession_data_task_req_ch(id self, SEL _cmd, id req, id completionHandler) {\n  NSURLRequest* aligned = align_gsa_session_request((NSURLRequest*)req);\n  return orig_nsurlsession_data_task_req_ch ? orig_nsurlsession_data_task_req_ch(self, _cmd, aligned, completionHandler) : nil;\n}\n'
           s = s.replace(marker, helper + marker, 1)
           anchor = '      added += hook_method("AKAppleIDPushHelperService", "_shouldProcessPushMessage:withAccount:", false, (IMP)hook_ak_should_process_push, (IMP*)&orig_ak_should_process_push);\n'
           reg = '      added += hook_method("NSURLSession", "dataTaskWithRequest:", false, (IMP)hook_nsurlsession_data_task_req, (IMP*)&orig_nsurlsession_data_task_req);\n      added += hook_method("NSURLSession", "dataTaskWithRequest:completionHandler:", false, (IMP)hook_nsurlsession_data_task_req_ch, (IMP*)&orig_nsurlsession_data_task_req_ch);\n'
@@ -66,12 +58,12 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: dev.idroid.ext.appleauth-0.8.7-sidestore-id
+          name: dev.idroid.ext.appleauth-0.8.8-sidestore-ua
           path: out/*.deb
 
       - name: Create test release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v0.8.7-sidestore-id"
-          gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" out/*.deb --clobber || gh release create "$TAG" out/*.deb --target "${{ github.sha }}" --title "v0.8.7 PR56 + SideStore-style app identity headers" --notes "Fork test build: PR #56 + GSA app identity headers with SideStore bundle/app values proven by SideSign PR #15"
+          TAG="v0.8.8-sidestore-ua"
+          gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" out/*.deb --clobber || gh release create "$TAG" out/*.deb --target "${{ github.sha }}" --title "v0.8.8 PR56 + SideStore identity headers + Xcode User-Agent" --notes "Fork test build: mimic SideSign PR #15 GSA request headers exactly (SideStore app identity + Xcode User-Agent, no X-Apple-App-Info/X-Xcode-Version)"
